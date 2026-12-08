@@ -1,0 +1,51 @@
+name: Daily Algorithm's TBR run
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # 06:17 UTC every day. For weekly, use "17 6 * * 1"
+  workflow_dispatch:        # lets you press "Run workflow" by hand
+
+permissions:
+  contents: write           # so the run can save its results back to the repo
+
+concurrency:
+  group: algorithms-tbr     # never run two copies at once
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for an API key
+        id: check
+        env:
+          KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "has_key=true" >> "$GITHUB_OUTPUT"; else echo "No API key added, so skipping this run."; fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.has_key == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.check.outputs.has_key == 'true'
+        with:
+          python-version: "3.12"
+      - name: Install packages
+        run: pip install -r requirements.txt
+        if: steps.check.outputs.has_key == 'true'
+      - name: Ask ChatGPT and build the report
+        if: steps.check.outputs.has_key == 'true'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          RUNS_PER_PROMPT: ${{ vars.RUNS_PER_PROMPT || '5' }}
+        run: |
+          python tbr.py
+          python report.py
+      - name: Save results
+        if: steps.check.outputs.has_key == 'true'
+        run: |
+          git config user.name "algorithms-tbr-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add results reports
+          git commit -m "Run $(date -u +%Y-%m-%d)" || { echo "Nothing new to save"; exit 0; }
+          git pull --rebase
+          git push
